@@ -67,14 +67,109 @@ if exist "%TEMP%\jdm_yt_cookies.txt" (
     set "COOKIE_OPT=--cookies "%APPDATA%\JavaDownloadManager\youtube_cookies.txt""
 )
 
+:: Check for supported JavaScript runtime (required by yt-dlp for YouTube EJS challenges)
+set "JS_OPT="
+set "JS_FOUND="
+where deno >nul 2>&1
+if !errorlevel! equ 0 (
+    set "JS_OPT=--js-runtimes deno"
+    set "JS_FOUND=deno"
+)
+if "!JS_FOUND!"=="" if exist "%USERPROFILE%\.deno\bin\deno.exe" (
+    set "JS_OPT=--js-runtimes "deno:%USERPROFILE%\.deno\bin\deno.exe""
+    set "JS_FOUND=deno"
+)
+if "!JS_FOUND!"=="" if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\deno.exe" (
+    set "JS_OPT=--js-runtimes "deno:%LOCALAPPDATA%\Microsoft\WinGet\Links\deno.exe""
+    set "JS_FOUND=deno"
+)
+if "!JS_FOUND!"=="" if exist "%LOCALAPPDATA%\Microsoft\WinGet\Packages" (
+    for /d %%D in ("%LOCALAPPDATA%\Microsoft\WinGet\Packages\DenoLand.Deno_*") do (
+        if exist "%%D\deno.exe" (
+            set "JS_OPT=--js-runtimes "deno:%%D\deno.exe""
+            set "JS_FOUND=deno"
+        )
+    )
+)
+if "!JS_FOUND!"=="" (
+    where node >nul 2>&1
+    if !errorlevel! equ 0 (
+        set "JS_OPT=--js-runtimes node"
+        set "JS_FOUND=node"
+    )
+)
+if "!JS_FOUND!"=="" if exist "%ProgramFiles%\nodejs\node.exe" (
+    set "JS_OPT=--js-runtimes "node:%ProgramFiles%\nodejs\node.exe""
+    set "JS_FOUND=node"
+)
+if "!JS_FOUND!"=="" (
+    where bun >nul 2>&1
+    if !errorlevel! equ 0 (
+        set "JS_OPT=--js-runtimes bun"
+        set "JS_FOUND=bun"
+    )
+)
+if "!JS_FOUND!"=="" if exist "%USERPROFILE%\.bun\bin\bun.exe" (
+    set "JS_OPT=--js-runtimes "bun:%USERPROFILE%\.bun\bin\bun.exe""
+    set "JS_FOUND=bun"
+)
+if "!JS_FOUND!"=="" (
+    where qjs >nul 2>&1
+    if !errorlevel! equ 0 (
+        set "JS_OPT=--js-runtimes qjs"
+        set "JS_FOUND=qjs"
+    )
+)
+
+if "!JS_FOUND!"=="" (
+    echo [ERROR] No supported JavaScript runtime found ^(deno, node, bun, or qjs^).
+    echo     YouTube now requires a JS runtime to solve signature and n challenges.
+    echo.
+    echo     Install one of the following and try again:
+    echo       winget install --id DenoLand.Deno -e   ^(recommended by yt-dlp^)
+    echo       winget install --id OpenJS.NodeJS.LTS -e
+    echo.
+    echo     For offline challenge solver scripts, also run:
+    echo       python -m pip install -U "yt-dlp[default]"
+    echo.
+    pause
+    exit /b 1
+)
+
+:: Check for FFmpeg (needed to merge separate Full HD video + audio streams into MP4)
+set "FFMPEG_OPT="
+where ffmpeg >nul 2>&1
+if !errorlevel! neq 0 (
+    if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe" (
+        set "FFMPEG_OPT=--ffmpeg-location "%LOCALAPPDATA%\Microsoft\WinGet\Links""
+    ) else if exist "C:\ffmpeg\bin\ffmpeg.exe" (
+        set "FFMPEG_OPT=--ffmpeg-location "C:\ffmpeg\bin""
+    ) else if exist "%LOCALAPPDATA%\Microsoft\WinGet\Packages" (
+        for /d %%P in ("%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_*") do (
+            for /d %%F in ("%%P\ffmpeg-*") do (
+                if exist "%%F\bin\ffmpeg.exe" (
+                    set "FFMPEG_OPT=--ffmpeg-location "%%F\bin""
+                )
+            )
+        )
+    )
+    if "!FFMPEG_OPT!"=="" (
+        echo [Warning] FFmpeg was not found on PATH. Full HD video+audio merging may fail
+        echo           or fall back to lower quality. Install with:
+        echo             winget install --id Gyan.FFmpeg -e
+        echo.
+    )
+)
+
+echo [JS Runtime]: !JS_FOUND!
 echo [1/2] Connecting to YouTube and analyzing streams...
 echo [2/2] Downloading Full HD video + audio and merging with FFmpeg...
 echo.
 
 if "!USE_PYTHON!"=="1" (
-    python -m yt_dlp !COOKIE_OPT! --no-playlist --remote-components ejs:github --js-runtimes node -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" --merge-output-format mp4 -P "%USERPROFILE%\Downloads" "!VIDEO_URL!"
+    python -m yt_dlp !COOKIE_OPT! --no-playlist --remote-components ejs:github !JS_OPT! !FFMPEG_OPT! -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" --merge-output-format mp4 -P "%USERPROFILE%\Downloads" "!VIDEO_URL!"
 ) else (
-    "!YTDL_BIN!" !COOKIE_OPT! --no-playlist --remote-components ejs:github --js-runtimes node -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" --merge-output-format mp4 -P "%USERPROFILE%\Downloads" "!VIDEO_URL!"
+    "!YTDL_BIN!" !COOKIE_OPT! --no-playlist --remote-components ejs:github !JS_OPT! !FFMPEG_OPT! -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" --merge-output-format mp4 -P "%USERPROFILE%\Downloads" "!VIDEO_URL!"
 )
 
 if %errorlevel% equ 0 (
@@ -90,7 +185,11 @@ if %errorlevel% equ 0 (
 ) else (
     echo.
     echo ========================================================
-    echo  [!] Download encountered an error.
+    echo  [ERROR] Download encountered an error.
+    echo.
+    echo  If YouTube reports "Signature solving failed" or "n challenge solving failed":
+    echo  1. Make sure Deno or Node.js is installed and updated.
+    echo  2. Run: python -m pip install -U "yt-dlp[default]"
     echo.
     echo  If YouTube asks to "Sign in to confirm you're not a bot"
     echo  or for age-restricted videos:
